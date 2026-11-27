@@ -38,6 +38,7 @@ import {
   UpdateSessionProxyDto,
   projectSessionProxy,
 } from './dto';
+import { baileysMarkOnlineOnConnect } from '../../engine/baileys-mark-online';
 import { EngineRegistry } from '../../engine/engine-registry.service';
 import { SessionLivenessWatchdog } from './session-liveness-watchdog.service';
 import { SessionErrorStore } from './session-error-store.service';
@@ -1704,6 +1705,56 @@ export class SessionService implements OnModuleDestroy, OnModuleInit, OnApplicat
     await engine.setOnlinePresence(available);
     // A publish that settles after its engine was replaced must not leave a preference the replacement never had.
     if (this.engines.isLive(id, engine)) this.presence.setOwnIntent(id, available);
+  }
+
+  /**
+   * Re-publish the global presence that already applied, after an accepted send. A chat-state
+   * ("typing") replaces what the contact sees until it expires, and nothing else would put the
+   * account back to the last PUT — or, on Baileys when that route was never called, to
+   * `BAILEYS_MARK_ONLINE_ON_CONNECT`. Best-effort: a failure is logged and never fails the send,
+   * and this does not store a new intent. A chat id means that send showed typing there, so
+   * `paused` goes out first. An engine that has already been replaced is left alone.
+   */
+  async restoreOwnPresence(sessionId: string, chatId?: string): Promise<void> {
+    try {
+      const engine = this.engines.get(sessionId);
+      if (!engine) return;
+
+      const remembered = this.presence.getOwnIntent(sessionId);
+      const available = remembered !== undefined ? remembered : this.presenceWithoutIntent();
+
+      if (chatId && this.engines.isLive(sessionId, engine)) {
+        try {
+          await engine.sendChatState(chatId, 'paused');
+        } catch (error) {
+          this.logger.warn('Could not clear typing before restoring own presence (best-effort)', {
+            sessionId,
+            error: error instanceof Error ? error.message : String(error),
+            action: 'own_presence_clear_typing_failed',
+          });
+        }
+      }
+
+      if (available === undefined || !this.engines.isLive(sessionId, engine)) return;
+      await engine.setOnlinePresence(available);
+    } catch (error) {
+      this.logger.warn('Could not restore own presence after send (best-effort)', {
+        sessionId,
+        error: error instanceof Error ? error.message : String(error),
+        action: 'own_presence_restore_failed',
+      });
+    }
+  }
+
+  /**
+   * Global presence for an accepted send when the caller never PUT /presence. Only Baileys announces
+   * one on connect; whatsapp-web.js publishes nothing until a PUT remembers a choice.
+   */
+  private presenceWithoutIntent(): boolean | undefined {
+    const configured = this.configService?.get<string>('engine.type');
+    const engineType = configured ?? process.env.ENGINE_TYPE ?? 'whatsapp-web.js';
+    if (engineType !== 'baileys') return undefined;
+    return baileysMarkOnlineOnConnect();
   }
 
   /**

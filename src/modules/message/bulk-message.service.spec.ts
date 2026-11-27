@@ -2101,6 +2101,36 @@ describe('BulkMessageService.processBatch', () => {
     expect(engine.sendTextMessage).toHaveBeenCalledWith('c0@c.us', 'hi');
   });
 
+  it('restores global presence after an accepted item, and not when the engine rejects it', async () => {
+    const restoreOwnPresence = jest.fn().mockResolvedValue(undefined);
+    const withPresence = new BulkMessageService(
+      repo as unknown as Repository<MessageBatch>,
+      engines,
+      messageService as unknown as MessageService,
+      hookManager as unknown as HookManager,
+      pacing as unknown as SendPacingService,
+      undefined,
+      undefined,
+      shutdown,
+      { findOne: jest.fn().mockResolvedValue(null), restoreOwnPresence } as unknown as SessionService,
+    );
+    const batch = makeBatch(2);
+    repo.findOne.mockResolvedValue(batch);
+    engine.sendTextMessage
+      .mockResolvedValueOnce({ id: 'wa1', timestamp: 111 })
+      .mockRejectedValueOnce(new Error('nope'));
+
+    await (
+      withPresence as unknown as {
+        processBatch: (id: string, reserved: boolean, lifetime: SessionWriteScope) => Promise<void>;
+      }
+    ).processBatch('b1', false, captureSessionWrites(repo, 's1'));
+
+    expect(restoreOwnPresence).toHaveBeenCalledTimes(1);
+    expect(restoreOwnPresence).toHaveBeenCalledWith('s1');
+    expect(engine.sendTextMessage).toHaveBeenCalledTimes(2);
+  });
+
   it('uses the data URI mimetype before type fallbacks while letting explicit mimetype win', async () => {
     engine.sendDocumentMessage = jest.fn().mockResolvedValue({ id: 'wadoc', timestamp: 222 });
     const batch = makeBatch(3);

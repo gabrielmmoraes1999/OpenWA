@@ -892,6 +892,15 @@ export class BulkMessageService implements OnModuleInit, OnApplicationBootstrap,
       }
       settleAdmission?.(true);
       this.pacing.recordSendSuccess(batch.sessionId);
+      // The engine accepted this item. Republish global presence before persistence: a later row
+      // write failing must not leave the contact on "last seen", and a presence failure must not
+      // mark an accepted item failed. A stub session service without the method is left alone.
+      await this.sessionService?.restoreOwnPresence?.(batch.sessionId)?.catch(error => {
+        this.logger.warn('Could not restore own presence after send (best-effort)', {
+          sessionId: batch.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
 
       result.status = BatchMessageStatus.SENT;
       result.messageId = messageResult.id;

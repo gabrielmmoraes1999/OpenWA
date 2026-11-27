@@ -1015,8 +1015,10 @@ that connection opens, including a Baileys transient reconnect. Baileys announce
 (`available` unless `BAILEYS_MARK_ONLINE_ON_CONNECT=false`), which would otherwise replace the
 caller's choice. The preference is dropped whenever the gateway replaces the engine: stop, restart,
 reconnect recovery, a watchdog recycle, or a takeover by another node. Re-issue it after
-`session.status` reports `ready` again. On Baileys, typing, recording and outbound sends do not
-change global presence.
+`session.status` reports `ready` again. Typing and recording are a different stanza and replace
+what the contact sees until they expire. After an accepted send the gateway republishes this
+choice, or, on Baileys when this route was never called, the `BAILEYS_MARK_ONLINE_ON_CONNECT`
+default (`available` unless it is `false`).
 
 Not best-effort — a failure surfaces instead of leaving the account silently online. On Baileys a
 `409` is also returned when the account push name has not synced yet: `sendPresenceUpdate` returns

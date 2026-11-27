@@ -94,6 +94,7 @@ describe('MessageSendService', () => {
 
     sessionService = {
       findOne: jest.fn().mockResolvedValue({ id: 'sess-1', phone: '628123456789' }),
+      restoreOwnPresence: jest.fn().mockResolvedValue(undefined),
     };
 
     engines = new EngineRegistry();
@@ -220,6 +221,45 @@ describe('MessageSendService', () => {
       process.env.SIMULATE_TYPING = 'false';
       await service.sendText('sess-1', { chatId: '628123456789@c.us', text: 'Hello' });
       expect(mockEngine.sendChatState).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('own presence restored after an accepted send', () => {
+    const chatId = '628123456789@c.us';
+
+    it('clears the typing chat after a text send that showed typing', async () => {
+      delete process.env.SIMULATE_TYPING;
+      process.env.SIMULATE_TYPING_MAX_MS = '1';
+
+      await service.sendText('sess-1', { chatId, text: 'Hello' });
+
+      expect(mockEngine.sendChatState).toHaveBeenCalledWith(chatId, 'typing');
+      expect(sessionService.restoreOwnPresence).toHaveBeenCalledTimes(1);
+      expect(sessionService.restoreOwnPresence).toHaveBeenCalledWith('sess-1', chatId);
+    });
+
+    it('restores without a chat when typing is off', async () => {
+      process.env.SIMULATE_TYPING = 'false';
+
+      await service.sendText('sess-1', { chatId, text: 'Hello' });
+
+      expect(sessionService.restoreOwnPresence).toHaveBeenCalledTimes(1);
+      expect(sessionService.restoreOwnPresence).toHaveBeenCalledWith('sess-1');
+    });
+
+    it('restores after a media send without clearing a chat', async () => {
+      await service.sendImage('sess-1', { chatId, base64: 'QUJD', mimetype: 'image/png' });
+
+      expect(sessionService.restoreOwnPresence).toHaveBeenCalledTimes(1);
+      expect(sessionService.restoreOwnPresence).toHaveBeenCalledWith('sess-1');
+    });
+
+    it('does not restore when the engine rejects the send', async () => {
+      mockEngine.sendTextMessage.mockRejectedValueOnce(new Error('nope'));
+
+      await expect(service.sendText('sess-1', { chatId, text: 'Hello' })).rejects.toThrow('nope');
+
+      expect(sessionService.restoreOwnPresence).not.toHaveBeenCalled();
     });
   });
 

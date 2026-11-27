@@ -759,8 +759,10 @@ export class SessionController {
       'itself on connect (`available` unless `BAILEYS_MARK_ONLINE_ON_CONNECT=false`), which would ' +
       "otherwise replace the caller's choice. The preference is dropped whenever the gateway replaces " +
       'the engine: stop, restart, reconnect recovery, a watchdog recycle, or a takeover by another ' +
-      'node. Re-issue it after `session.status` reports `ready` again. On Baileys, typing, recording ' +
-      'and outbound sends do not publish global presence.\n\n' +
+      'node. Re-issue it after `session.status` reports `ready` again. Typing and recording are a ' +
+      'different stanza and replace what the contact sees until they expire. After an accepted send ' +
+      'the gateway republishes this choice, or, on Baileys when this route was never called, the ' +
+      '`BAILEYS_MARK_ONLINE_ON_CONNECT` default (`available` unless it is `false`).\n\n' +
       'On Baileys the call fails with 409 when the account push name has not synced yet — the ' +
       'library would otherwise accept the request and send nothing. Supported on both engines.',
   })

@@ -20,6 +20,7 @@ import { EngineNotReadyError } from '../../common/errors/engine-not-ready.error'
 import { createProxyDispatcher, hasUnauthenticatableSocks4Credentials } from '../../common/security/proxy-dispatcher';
 import { type ConcurrencyLimiter } from '../../common/utils/concurrency-limiter';
 import { type createLogger } from '../../common/services/logger.service';
+import { baileysMarkOnlineOnConnect } from '../baileys-mark-online';
 import { BaileysAdapterConfig } from '../types/baileys.types';
 import { useAtomicMultiFileAuthState } from './baileys-auth-store';
 import { createBaileysLogger } from './baileys-logger';
@@ -627,8 +628,9 @@ export class BaileysLifecycle {
         // online — a 24/7 gateway then permanently silences the phone (#871). Set
         // BAILEYS_MARK_ONLINE_ON_CONNECT=false to stay invisible; the default preserves prior
         // behavior. Note this only gates the on-connect presence: the typing / chat-state API still
-        // sends per-chat presence for that call regardless.
-        markOnlineOnConnect: process.env.BAILEYS_MARK_ONLINE_ON_CONNECT !== 'false',
+        // sends per-chat presence for that call regardless. An accepted send republishes this same
+        // value when the caller never PUT /presence.
+        markOnlineOnConnect: baileysMarkOnlineOnConnect(),
         // Baileys defaults this to `async () => undefined` (Defaults/index.js). Without a real
         // implementation, WhatsApp's message-retry protocol — triggered whenever a recipient's client
         // fails to decrypt on the first attempt — has nothing to resend, so the recipient is stuck on

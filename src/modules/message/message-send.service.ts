@@ -151,19 +151,44 @@ export class MessageSendService {
     sessionId: string,
     initiatedDuringMessageSent: boolean,
     invoke: () => Promise<MessageResult>,
+    typingChatId?: string,
   ): Promise<MessageResult> {
+    let result: MessageResult;
     if (!initiatedDuringMessageSent) {
-      return invoke();
-    }
-    const release = this.hookManager?.beginEchoOriginSend?.(sessionId);
-    try {
-      const result = await invoke();
-      if (result.id) {
-        this.hookManager?.markEchoOrigin?.(sessionId, result.id);
+      result = await invoke();
+    } else {
+      const release = this.hookManager?.beginEchoOriginSend?.(sessionId);
+      try {
+        result = await invoke();
+        if (result.id) {
+          this.hookManager?.markEchoOrigin?.(sessionId, result.id);
+        }
+      } finally {
+        release?.();
       }
-      return result;
-    } finally {
-      release?.();
+    }
+    // After the engine has accepted the message. A refusal throws above and leaves presence alone.
+    // typingChatId is set only when this send showed "typing…", so that chat is cleared first.
+    await this.restorePresenceAfterSend(sessionId, typingChatId);
+    return result;
+  }
+
+  /**
+   * Put back the global presence a chat-state stole. Missing on a test stub, and a failure here
+   * must not turn an accepted send into an error — the republish is best-effort.
+   */
+  private async restorePresenceAfterSend(sessionId: string, typingChatId?: string): Promise<void> {
+    try {
+      if (typingChatId) {
+        await this.sessionService.restoreOwnPresence?.(sessionId, typingChatId);
+        return;
+      }
+      await this.sessionService.restoreOwnPresence?.(sessionId);
+    } catch (error) {
+      this.logger.warn('Could not restore own presence after send (best-effort)', {
+        sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -198,7 +223,9 @@ export class MessageSendService {
     );
 
     // Humanising "typing…" pause before the actual send (anti-automation signal). On by default;
-    // SIMULATE_TYPING=false disables it.
+    // SIMULATE_TYPING=false disables it. The same flag tells the post-send restore to clear that
+    // chat before republishing global presence.
+    const showedTyping = resolveFeatureFlags(this.configService).simulateTyping;
     await this.simulateTypingIfEnabled(engine, finalDto.chatId, finalDto.text);
 
     // The session's default fills in only when the send left the preview open: a value in the
@@ -215,19 +242,24 @@ export class MessageSendService {
       // three — trailing `undefined`s would be harmless to the engines but would rewrite the call
       // shape of every existing send for no behavioural gain.
       const { quotedMessageId } = finalDto;
-      result = await this.runEngineSend(sessionId, initiatedDuringMessageSent, () => {
-        if (linkPreview !== undefined || customPreview || quotedMessageId) {
-          return engine.sendTextMessage(finalDto.chatId, finalDto.text, finalDto.mentions, {
-            ...(linkPreview === undefined ? {} : { linkPreview }),
-            ...(customPreview ? { customPreview } : {}),
-            ...(quotedMessageId ? { quotedMessageId } : {}),
-          });
-        }
-        if (finalDto.mentions?.length) {
-          return engine.sendTextMessage(finalDto.chatId, finalDto.text, finalDto.mentions);
-        }
-        return engine.sendTextMessage(finalDto.chatId, finalDto.text);
-      });
+      result = await this.runEngineSend(
+        sessionId,
+        initiatedDuringMessageSent,
+        () => {
+          if (linkPreview !== undefined || customPreview || quotedMessageId) {
+            return engine.sendTextMessage(finalDto.chatId, finalDto.text, finalDto.mentions, {
+              ...(linkPreview === undefined ? {} : { linkPreview }),
+              ...(customPreview ? { customPreview } : {}),
+              ...(quotedMessageId ? { quotedMessageId } : {}),
+            });
+          }
+          if (finalDto.mentions?.length) {
+            return engine.sendTextMessage(finalDto.chatId, finalDto.text, finalDto.mentions);
+          }
+          return engine.sendTextMessage(finalDto.chatId, finalDto.text);
+        },
+        showedTyping ? finalDto.chatId : undefined,
+      );
     } catch (error) {
       // The SEND itself failed — mark FAILED + fire message:failed (a post-send persistence fault is
       // handled separately by persistSentState and must NOT land here).
